@@ -39,6 +39,26 @@ description = "運行 rime 命令行工具 (例如: cargo make run list)"
 command = "cargo"
 args = ["run", "--", "${@}"]
 
+[tasks.build-termux]
+description = "Termux 構建: 使用系統 OpenSSL, 不靜態編譯 vendored-openssl"
+command = "cargo"
+args = ["build", "--no-default-features", "--features", "tui,termux", "${@}"]
+
+[tasks.test-termux]
+description = "Termux 單線程運行全部單元測試 (使用系統 OpenSSL)"
+command = "cargo"
+args = ["test", "--no-default-features", "--features", "tui,termux", "--", "--test-threads=1", "${@}"]
+
+[tasks.clippy-termux]
+description = "Termux 嚴格靜態檢查 (使用系統 OpenSSL, 零警告)"
+command = "cargo"
+args = ["clippy", "--all-targets", "--no-default-features", "--features", "tui,termux", "--", "-D", "warnings"]
+
+[tasks.run-termux]
+description = "Termux 運行 rime 命令行工具 (例如: cargo make run-termux list)"
+command = "cargo"
+args = ["run", "--no-default-features", "--features", "tui,termux", "--", "${@}"]
+
 [tasks.pre-build]
 description = "編譯前的預處理 -- 安裝 Linux 系統依賴或觸發 Mac/Windows 的 librime 下載"
 linux_alias = "pre-build-linux"

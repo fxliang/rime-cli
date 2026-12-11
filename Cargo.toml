@@ -27,8 +27,10 @@ categories = ["command-line-utilities", "text-processing"]
 include = ["src/**", "build.rs", "Cargo.toml", "README.md", "LICENSE"]
 
 [features]
-default = []
+default = ["rime-plum/librime", "rime-plum/vendored-openssl"]
 tui = ["dep:ansi-to-tui", "dep:crossterm", "dep:ratatui", "dep:tempfile", "dep:toml", "dep:vt100"]
+# Termux (Android) 使用系統 OpenSSL, 關閉默認特性後以本特性構建.
+termux = ["rime-plum/termux"]
 
 [[bin]]
 name = "rime"
@@ -45,7 +47,7 @@ log = "0.4.26"
 ratatui = { version = "0.29", optional = true, default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
 regex = "1.11.1"
 reqwest = { version = "0.11", features = ["json", "blocking"] }
-rime-plum = { version = "0.2.0", path = "crates/rime-plum" }
+rime-plum = { version = "0.2.0", path = "crates/rime-plum", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 sha2 = "0.10"
 structopt = "0.3.26"
