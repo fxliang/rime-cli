@@ -105,7 +105,12 @@ impl 下載進度回調 for Tui下載進度 {
         } else if 進度.階段 == rime_plum::下載階段::完成 {
             let _ = self.發送.send(執行事件::進度(None));
         } else if 進度.總數 > 0 {
-            let 百分比 = (進度.當前.saturating_mul(100) / 進度.總數).min(100);
+            let 百分比 = 進度
+                .當前
+                .saturating_mul(100)
+                .checked_div(進度.總數)
+                .unwrap_or(0)
+                .min(100);
             let 刻度 = (進度.階段, 百分比);
             let Ok(mut 上次進度) = self.上次進度.lock() else {
                 return;

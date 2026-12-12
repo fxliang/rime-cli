@@ -235,11 +235,10 @@ fn 下載並更新引擎庫(
         };
         進度條.set_message(format!("[{}]\n {} 下載中... ", 網速字符串, 文件名));
         if tui模式 && 上次報告時間.elapsed() >= std::time::Duration::from_millis(250) {
-            let 百分比 = if 目標下載文件大小 == 0 {
-                0
-            } else {
-                已下載字節數.saturating_mul(100) / 目標下載文件大小
-            };
+            let 百分比 = 已下載字節數
+                .saturating_mul(100)
+                .checked_div(目標下載文件大小)
+                .unwrap_or(0);
             crate::輸出文字(&format!(
                 "\r下載引擎庫: {百分比}% ({已下載字節數}/{目標下載文件大小} bytes), {網速字符串}"
             ));
