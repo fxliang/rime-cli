@@ -48,7 +48,24 @@ rime install -s --dry-run :preset
 rime install -s --deploy
 ```
 
-### 3. 命令行直接安裝與傳參
+### 3. 可選交互式命令界面
+
+TUI 是非默認 Cargo feature, 編譯時選擇啓用; 全屏界面以分欄命令清單與具名表單呈現參數, 開關和有限選項可直接切換. 執行確認有內邊距, 命令輸出收集在界面日誌面板中; 執行結束後可返回表單繼續操作或退出:
+
+```bash
+cargo build --features tui
+./target/debug/rime tui
+```
+
+輸出面板保留最近 5000 行終端歷史, 包含 ANSI 着色與進度條. 滾輪事件按滑鼠所在區域分發: 命令清單切換命令, 參數表單切換欄位, 輸出面板查看歷史; 滾動或點擊面板也會把焦點移到該區域, 也可按 `Tab` / `Shift+Tab` 循環焦點. `PageUp` / `PageDown` 作用於當前焦點區域; 任意焦點下可用 `Ctrl+PageUp` / `Ctrl+PageDown` 直接回看輸出, 或按 `l` 把焦點移到日誌. `Ctrl+Home` 跳至最舊輸出, `Ctrl+End` 返回最新輸出並繼續自動跟隨. 執行期間可直接在輸出面板上滾輪回看, `PageUp` / `PageDown` 亦保留給輸出面板; 其餘按鍵轉發給子命令.
+
+`install` / `download` 表單勾選「使用配方選單」後, 執行時會在界面內打開原生配方多選器: 支持關鍵字篩選, 空格勾選與 `a` 全選, 選定後逐項填寫參數 (可選值列表或文字輸入), 再直接組裝命令參數執行. 名錄同步跟隨表單的 `--no-download` / `--dry-run` 與下載選項; 未勾選「使用配方選單」時仍沿用表單中的配方引用. 命令清單中的 `本次場地` 可為當前會話臨時覆蓋 `--workspace`, 四場地與 `--frontend`.
+
+命令清單末尾的 `設定` 分區集中管理當前 profile 的工作區, 四場地目錄, 目標前端, 倉庫域名與代理地址. 文字欄位按 Enter 提交, 或切換開關/選項時會即時保存; 也可按 `s` 或 `Ctrl+S` 手動保存, 按 `p` 打開 Profile 管理彈窗 (切換, 新建或刪除 profile). 場地與前端寫入 `<工作區>/config.toml` 的 `[profile.<name>]`, 供命令行與 TUI 共用. 倉庫域名與代理地址寫入 `<工作區>/tui.toml` 的同名 profile, 由 TUI 在執行 `download` / `get` / `install` 時轉爲 `--host` / `--proxy` 參數; 命令表單留空時沿用公共設定, 填寫時僅覆蓋本次運行. 普通命令的下載設定由命令參數提供. TUI 啓動時會自動將舊 `config.toml` 中的 `host` / `proxy` 遷移到 `tui.toml`; 已有舊配置的用家需先啓動一次 TUI 完成遷移.
+
+靜默模式與詳細日誌只是本次運行選項, 不會寫入配置; `--token` 也只在單次命令中提供, 不落盤.
+
+### 4. 命令行直接安裝與傳參
 
 ```bash
 # 安裝預設基礎配方集, 並一鍵構建, 測試與部署到自動探測的本地前端
@@ -64,7 +81,7 @@ rime install --dry-run :octagram schema=luna_pinyin variant=hans
 rime install iDvel/rime-ice:others/recipes/full
 ```
 
-### 4. 新建, 管理與分享配方倉庫
+### 5. 新建, 管理與分享配方倉庫
 
 使用 `rime new` 快速生成起步 `recipe.toml` (空目錄或指定名稱生成個人配置模板; 已有 `*.schema.yaml` 的目錄自動生成方案倉庫模板, 既有文件絕不覆蓋):
 
@@ -122,7 +139,7 @@ rime install alice/my-rime --deploy
 rime --profile emacs-rime install --deploy
 ```
 
-### 5. 常用原子子命令
+### 6. 常用原子子命令
 
 `rime` 亦支持分步執行四場地管線 (`pkg/` -> `src/` -> `stage/` -> `target/`):
 

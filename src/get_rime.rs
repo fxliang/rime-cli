@@ -60,14 +60,14 @@ async fn 全部附件下載鏈接清單(
             if let Ok(版本_json) = 響應.json::<版本信息>().await {
                 附件下載鏈接清單.extend(版本_json.附件清單);
             } else {
-                eprintln!("解析 JSON 失败");
+                crate::輸出錯誤文字("解析 JSON 失败\n");
             }
         }
         Ok(響應) => {
-            eprintln!("API請求失敗: {}", 響應.status());
+            crate::輸出錯誤文字(&format!("API請求失敗: {}\n", 響應.status()));
         }
         Err(e) => {
-            eprintln!("API請求錯誤: {}", e);
+            crate::輸出錯誤文字(&format!("API請求錯誤: {}\n", e));
         }
     }
     附件下載鏈接清單
@@ -87,10 +87,10 @@ fn 獲取最終下載鏈接(
         _ => "未支持的操作系統",
     };
     if 系統 == "未支持的操作系統" {
-        eprintln!(
-            "您的系統 {} 不是Windows 或 macOS, 不支持該操作",
+        crate::輸出錯誤文字(&format!(
+            "您的系統 {} 不是Windows 或 macOS, 不支持該操作\n",
             std::env::consts::OS
-        );
+        ));
         return None;
     }
     // Windows 使用 msvc 構建的版本, macOS 用 universal
@@ -158,7 +158,7 @@ fn 下載並更新引擎庫(
     };
     let mut 網絡響應 = 終端.get(下載鏈接.as_str()).send()?;
     if !網絡響應.status().is_success() {
-        eprintln!("網絡響應不成功");
+        crate::輸出錯誤文字("網絡響應不成功\n");
         anyhow::bail!(format!("下載文件 '{}' 失敗 orz", 網絡響應.status()));
     }
     let 目標下載文件大小 = 網絡響應
@@ -173,19 +173,24 @@ fn 下載並更新引擎庫(
     if 本地文件路徑.exists() {
         match 驗證文件哈希(&本地文件路徑, &附件.檢驗碼) {
             Ok(true) => {
-                println!(" '{}' 已存在且校驗碼匹配, 跳過下載.", 文件名);
+                crate::輸出文字(&format!(" '{}' 已存在且校驗碼匹配, 跳過下載.\n", 文件名));
                 return 解壓並更新引擎(&文件名);
             }
             Ok(false) => {
-                println!(" '{}' 已存在但校驗碼不符, 重新下載.", 文件名);
+                crate::輸出文字(&format!(" '{}' 已存在但校驗碼不符, 重新下載.\n", 文件名));
             }
             Err(e) => {
-                eprintln!(" 無法校驗本地文件, 將重新下載: {}", e);
+                crate::輸出錯誤文字(&format!(" 無法校驗本地文件, 將重新下載: {}\n", e));
             }
         }
     }
     // 創建進度條並設置樣式
-    let 進度條 = ProgressBar::new(目標下載文件大小);
+    let tui模式 = crate::正在運行_tui();
+    let 進度條 = if tui模式 {
+        ProgressBar::hidden()
+    } else {
+        ProgressBar::new(目標下載文件大小)
+    };
     進度條.set_style(
         ProgressStyle::default_bar()
             .template("{spinner}[{bar:40}] {percent}% ({bytes} / {total_bytes}) (eta: {eta}) {msg}")
@@ -208,11 +213,12 @@ fn 下載並更新引擎庫(
     let mut 緩存 = [0u8; 16 * 1024]; // 16KB per read
     let mut 已下載字節數 = 0u64;
     let 開始的時間 = Instant::now(); // Start the timer for speed calculation
-                                     // 下載寫入文件, 並更新進度條
+    let mut 上次報告時間 = 開始的時間;
+    // 下載寫入文件, 並更新進度條
     while let Ok(待讀取字節數) = 網絡響應.read(&mut 緩存) {
         // 下載已完成
         if 待讀取字節數 == 0 {
-            進度條.set_message(format!("\n '{}' 下載完成!", 文件名));
+            進度條.set_message(format!(" '{}' 下載完成!", 文件名));
             break;
         }
         目標文件.write_all(&緩存[..待讀取字節數])?;
@@ -228,10 +234,25 @@ fn 下載並更新引擎庫(
             format!("{:.2} B/s", 網速)
         };
         進度條.set_message(format!("[{}]\n {} 下載中... ", 網速字符串, 文件名));
+        if tui模式 && 上次報告時間.elapsed() >= std::time::Duration::from_millis(250) {
+            let 百分比 = if 目標下載文件大小 == 0 {
+                0
+            } else {
+                已下載字節數.saturating_mul(100) / 目標下載文件大小
+            };
+            crate::輸出文字(&format!(
+                "\r下載引擎庫: {百分比}% ({已下載字節數}/{目標下載文件大小} bytes), {網速字符串}"
+            ));
+            上次報告時間 = Instant::now();
+        }
     }
     // 結束進度條
     進度條.finish();
-    println!();
+    if tui模式 {
+        crate::輸出文字("\r下載引擎庫: 100%\n");
+    } else {
+        crate::輸出文字("\n");
+    }
     // 下載完成後驗證sha256
     if 驗證文件哈希(&本地文件路徑, &附件.檢驗碼)? {
         解壓並更新引擎(&文件名)
@@ -311,7 +332,7 @@ fn 解壓並更新引擎(文件名: &String) -> anyhow::Result<()> {
                 let 目錄名 = 文件名.replace(".7z", "");
                 // 解壓壓縮包
                 sevenz_rust2::decompress_file(&文件名, &目錄名).expect("完成!");
-                println!(" '{}' 已解壓到 '{}'", &文件名, &目錄名);
+                crate::輸出文字(&format!(" '{}' 已解壓到 '{}'\n", &文件名, &目錄名));
                 // 退出小狼毫算法服務
                 let _ = std::process::Command::new(&小狼毫算法服務)
                     .arg("/q")
@@ -319,30 +340,35 @@ fn 解壓並更新引擎(文件名: &String) -> anyhow::Result<()> {
                     .wait()?;
                 // 等待500毫秒, 待小狼毫算法服務退出完成
                 std::thread::sleep(std::time::Duration::from_millis(500));
-                println!(" 小狼毫服務 '{}' 已退出", &小狼毫算法服務.display());
+                crate::輸出文字(&format!(
+                    " 小狼毫服務 '{}' 已退出\n",
+                    &小狼毫算法服務.display()
+                ));
                 let 目標庫文件 = Path::new(&小狼毫根目錄).join("rime.dll");
                 // 複製新文件
                 match std::fs::copy(
                     Path::new(&目錄名.as_str()).join("dist/lib/rime.dll"),
                     &目標庫文件,
                 ) {
-                    Ok(_) => {
-                        println!(" 中州韻引擎 '{}' 已更新", &目標庫文件.display())
-                    }
-                    Err(e) => {
-                        eprintln!("複製文件時發生錯誤: {}", e)
-                    }
+                    Ok(_) => crate::輸出文字(&format!(
+                        " 中州韻引擎 '{}' 已更新\n",
+                        &目標庫文件.display()
+                    )),
+                    Err(e) => crate::輸出錯誤文字(&format!("複製文件時發生錯誤: {}\n", e)),
                 }
                 // 啓動小狼毫算法服務
                 let _ = std::process::Command::new(&小狼毫算法服務)
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .spawn()?;
-                println!(" 小狼毫服務 '{}' 已重啓", &小狼毫算法服務.display());
+                crate::輸出文字(&format!(
+                    " 小狼毫服務 '{}' 已重啓\n",
+                    &小狼毫算法服務.display()
+                ));
                 // 刪除臨時目錄
                 match std::fs::remove_dir_all(&目錄名) {
                     Ok(_) => {
-                        println!(" 臨時目錄 '{}' 已刪除", &目錄名);
+                        crate::輸出文字(&format!(" 臨時目錄 '{}' 已刪除\n", &目錄名));
                     }
                     Err(e) => {
                         anyhow::bail!(" 無法刪除目錄 '{}', {}", &目錄名, e);
