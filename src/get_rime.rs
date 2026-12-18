@@ -566,22 +566,162 @@ fn 原子替換文件(源文件: &Path, 目標文件: &Path) -> std::io::Result<
 }
 
 #[cfg(windows)]
+fn 是佔用錯誤(錯誤: &std::io::Error) -> bool {
+    matches!(錯誤.raw_os_error(), Some(32) | Some(33))
+}
+
+#[cfg(windows)]
+fn 需要提權錯誤(錯誤: &std::io::Error) -> bool {
+    錯誤.kind() == std::io::ErrorKind::PermissionDenied && !是佔用錯誤(錯誤)
+}
+
+#[cfg(windows)]
 fn 帶重試原子替換文件(源文件: &Path, 目標文件: &Path) -> std::io::Result<()> {
     const 最大嘗試次數: usize = 10;
     for 次數 in 0..最大嘗試次數 {
         match 原子替換文件(源文件, 目標文件) {
             Ok(()) => return Ok(()),
-            Err(e)
-                if 次數 + 1 < 最大嘗試次數
-                    && (e.kind() == std::io::ErrorKind::PermissionDenied
-                        || e.raw_os_error() == Some(32)) =>
-            {
+            Err(e) if 次數 + 1 < 最大嘗試次數 && 是佔用錯誤(&e) => {
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
             Err(e) => return Err(e),
         }
     }
     unreachable!()
+}
+
+#[cfg(windows)]
+fn 清除只讀屬性(路徑: &Path) {
+    if let Ok(元數據) = std::fs::metadata(路徑) {
+        let mut 權限 = 元數據.permissions();
+        if 權限.readonly() {
+            權限.set_readonly(false);
+            let _ = std::fs::set_permissions(路徑, 權限);
+        }
+    }
+}
+
+/// 替換引擎庫文件, 供直接更新與 UAC 提權後的隱藏子命令共用.
+#[cfg(windows)]
+pub fn 替換引擎庫文件(源: &Path, 目標: &Path) -> std::io::Result<()> {
+    清除只讀屬性(目標);
+    帶重試原子替換文件(源, 目標)
+}
+
+#[cfg(windows)]
+mod 引擎提權 {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+
+    const 提權子命令: &str = "replace-engine";
+
+    fn 寬字符串(文本: &OsStr) -> Vec<u16> {
+        文本.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// 按 Windows 命令列規則爲參數加引號, 轉義反斜線與引號.
+    fn 引號參數(值: &OsStr) -> Vec<u16> {
+        let mut 結果 = Vec::new();
+        結果.push(b'"' as u16);
+        let mut 反斜線數 = 0usize;
+        for 字 in 值.encode_wide() {
+            if 字 == b'\\' as u16 {
+                反斜線數 += 1;
+                continue;
+            }
+            if 字 == b'"' as u16 {
+                for _ in 0..(反斜線數 * 2 + 1) {
+                    結果.push(b'\\' as u16);
+                }
+                結果.push(字);
+            } else {
+                for _ in 0..反斜線數 {
+                    結果.push(b'\\' as u16);
+                }
+                結果.push(字);
+            }
+            反斜線數 = 0;
+        }
+        for _ in 0..(反斜線數 * 2) {
+            結果.push(b'\\' as u16);
+        }
+        結果.push(b'"' as u16);
+        結果
+    }
+
+    fn 構建提權參數(源: &Path, 目標: &Path) -> Vec<u16> {
+        let mut 結果: Vec<u16> = 提權子命令.encode_utf16().collect();
+        for 路徑 in [源, 目標] {
+            結果.push(b' ' as u16);
+            結果.extend(引號參數(路徑.as_os_str()));
+        }
+        結果.push(0);
+        結果
+    }
+
+    /// 透過 UAC 以管理員權限重入本程序, 僅執行替換文件這一步.
+    pub fn 以管理員權限替換引擎庫(源: &Path, 目標: &Path) -> anyhow::Result<()> {
+        let 程序 = std::env::current_exe()?;
+        let 程序寬 = 寬字符串(程序.as_os_str());
+        let 參數寬 = 構建提權參數(源, 目標);
+        let 動詞: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+        let mut 信息 = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: 動詞.as_ptr(),
+            lpFile: 程序寬.as_ptr(),
+            lpParameters: 參數寬.as_ptr(),
+            nShow: 0, // SW_HIDE
+            ..Default::default()
+        };
+        let 執行結果 = unsafe { ShellExecuteExW(&mut 信息) };
+        if 執行結果 == 0 {
+            let 錯誤碼 = unsafe { GetLastError() };
+            if 錯誤碼 == ERROR_CANCELLED {
+                anyhow::bail!("已取消管理員權限請求, 未更新引擎庫");
+            }
+            anyhow::bail!(
+                "請求管理員權限失敗 ({}): {}",
+                錯誤碼,
+                std::io::Error::from_raw_os_error(錯誤碼 as i32)
+            );
+        }
+
+        let 進程 = 信息.hProcess;
+        if 進程.is_null() {
+            anyhow::bail!("未能取得提權進程句柄");
+        }
+        let 等待結果 = unsafe { WaitForSingleObject(進程, INFINITE) };
+        let mut 退出碼 = 0u32;
+        let 取碼結果 = unsafe { GetExitCodeProcess(進程, &mut 退出碼) };
+        let 取碼錯誤 = std::io::Error::last_os_error();
+        unsafe {
+            let _ = CloseHandle(進程);
+        }
+        if 取碼結果 == 0 {
+            anyhow::bail!("讀取提權進程退出碼失敗: {}", 取碼錯誤);
+        }
+        if 等待結果 != WAIT_OBJECT_0 {
+            anyhow::bail!("等待提權進程失敗 (等待結果 {})", 等待結果);
+        }
+        if 退出碼 != 0 {
+            anyhow::bail!(
+                "管理員權限替換失敗 (退出碼 {}), 請確認目標目錄可寫且 rime.dll 未被佔用",
+                退出碼
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -629,7 +769,26 @@ fn 解壓並更新引擎(
             std::thread::sleep(std::time::Duration::from_millis(500));
             log::info!("已退出小狼毫服務: {}", 小狼毫算法服務.display());
 
-            let 替換結果 = 帶重試原子替換文件(&源庫文件, &目標庫文件);
+            let 替換結果 = match 替換引擎庫文件(&源庫文件, &目標庫文件) {
+                Ok(()) => {
+                    log::info!("已更新小狼毫引擎庫: {}", 目標庫文件.display());
+                    Ok(())
+                }
+                Err(e) if 需要提權錯誤(&e) => {
+                    log::info!(
+                        "目標目錄需要管理員權限, 正在請求 UAC 提權: {}",
+                        目標庫文件.display()
+                    );
+                    引擎提權::以管理員權限替換引擎庫(&源庫文件, &目標庫文件).map(|()| {
+                        log::info!("已更新小狼毫引擎庫: {}", 目標庫文件.display());
+                    })
+                }
+                Err(e) => Err(anyhow::anyhow!(
+                    "無法更新小狼毫引擎庫 '{}': {}. 請確認 WeaselServer 已退出且 rime.dll 未被其他進程佔用",
+                    目標庫文件.display(),
+                    e
+                )),
+            };
 
             // 無論替換成功與否均恢復啓動小狼毫服務, 避免用家輸入法中斷
             match Command::new(&小狼毫算法服務)
@@ -641,20 +800,7 @@ fn 解壓並更新引擎(
                 Err(e) => log::warn!("重啓小狼毫服務失敗 ({}): {}", 小狼毫算法服務.display(), e),
             }
 
-            替換結果.map_err(|e| {
-                if e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)
-                {
-                    anyhow::anyhow!(
-                        "無法更新小狼毫引擎庫 '{}': {} (請嘗試以管理員權限運行, 或確認無其他進程佔用)",
-                        目標庫文件.display(),
-                        e
-                    )
-                } else {
-                    anyhow::anyhow!("無法更新小狼毫引擎庫 '{}': {}", 目標庫文件.display(), e)
-                }
-            })?;
-            log::info!("已更新小狼毫引擎庫: {}", 目標庫文件.display());
-            Ok(())
+            替換結果
         }
     }
 }

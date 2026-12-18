@@ -287,6 +287,18 @@ enum 子命令 {
         #[structopt(flatten)]
         下載選項: 下載選項,
     },
+    #[cfg(windows)]
+    /// 在管理員權限下替換引擎庫文件 (內部使用)
+    #[structopt(
+        name = "replace-engine",
+        setting = structopt::clap::AppSettings::Hidden
+    )]
+    ReplaceEngine {
+        /// 新的引擎庫文件
+        source: PathBuf,
+        /// 目標引擎庫文件
+        target: PathBuf,
+    },
     /// 安裝配方及其依賴並執行配方步驟 (無參數時自動讀取當前目錄 recipe.toml)
     Install {
         /// 跳過下載步驟, 直接從本地緩存倉庫安裝
@@ -466,6 +478,13 @@ fn 規範化命令行名錄引用(原始: &str, 當前目錄: Option<&std::path:
 
 fn main() -> anyhow::Result<()> {
     let 參數 = 命令行參數::from_args();
+    #[cfg(windows)]
+    {
+        if let 子命令::ReplaceEngine { source, target } = &參數.命令 {
+            get_rime::替換引擎庫文件(source, target)?;
+            return Ok(());
+        }
+    }
     if 參數.靜默 && 參數.詳細 > 0 {
         anyhow::bail!("--quiet 與 --verbose 不能同時使用");
     }
@@ -715,6 +734,10 @@ fn main() -> anyhow::Result<()> {
             let 緩存目錄 = 場地.工作區.join("cache");
             get_rime::更新引擎庫(&目標版本, 顯式前端, &緩存目錄, 參數.靜默, &下載參數)?;
         }
+        #[cfg(windows)]
+        子命令::ReplaceEngine { .. } => {
+            unreachable!("替換引擎庫已在載入配置前處理")
+        }
         子命令::Install {
             不下載,
             白跑,
@@ -927,6 +950,25 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn 測試隱藏替換引擎庫子命令解析() {
+        let 參數 = 命令行參數::from_iter_safe([
+            "rime",
+            "replace-engine",
+            "C:/source/rime.dll",
+            "C:/target/rime.dll",
+        ])
+        .unwrap();
+        match 參數.命令 {
+            子命令::ReplaceEngine { source, target } => {
+                assert_eq!(source, PathBuf::from("C:/source/rime.dll"));
+                assert_eq!(target, PathBuf::from("C:/target/rime.dll"));
+            }
+            其他 => panic!("預期 replace-engine, 實際: {:?}", 其他),
+        }
+    }
 
     #[test]
     fn 測試全局名錄參數與收錄輸出參數無衝突() {

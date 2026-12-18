@@ -49,6 +49,12 @@ claims = "0.8.0"
 
 [target."cfg(windows)".dependencies]
 sevenz-rust2 = "0.12.1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }
 
 [profile.release]
 opt-level = "s"
