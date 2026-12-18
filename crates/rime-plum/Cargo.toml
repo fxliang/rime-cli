@@ -13,16 +13,20 @@ categories = ["localization", "text-processing"]
 include = ["src/**", "build.rs", "Cargo.toml", "README.md", "LICENSE"]
 
 [features]
-default = ["librime"]
+default = ["librime", "vendored-openssl"]
 librime = ["dep:librime-sys", "dep:tempfile"]
+vendored-openssl = ["git2/vendored-openssl"]
+# Termux (Android) 使用系統 OpenSSL, 不靜態編譯 vendored-openssl; 仍需要 librime.
+termux = ["librime"]
 
 [package.metadata.docs.rs]
 no-default-features = true
+features = ["vendored-openssl"]
 
 [dependencies]
 anyhow = "1.0.96"
 curl = "0.4"
-git2 = { version = "0.20.0", features = ["vendored-libgit2", "vendored-openssl"] }
+git2 = { version = "0.20.0", features = ["vendored-libgit2"] }
 git2-curl = "0.21.0"
 indexmap = { version = "2", features = ["serde"] }
 lazy_static = "1.5.0"

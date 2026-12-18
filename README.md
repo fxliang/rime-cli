@@ -167,6 +167,17 @@ cargo make run list         # 運行 rime 命令行工具
 cargo make package-release  # 打包當前平台發佈歸檔 (Linux/macOS tar.gz, Windows zip 與 7z)
 ```
 
+在 Termux (Android) 上構建時, 默認特性 `vendored-openssl` 會嘗試靜態編譯 OpenSSL 且未必可用. 可改用 `termux` 特性, 通過系統 OpenSSL 並關閉默認特性:
+
+```bash
+cargo make build-termux     # 等價於 cargo build --no-default-features --features tui,termux
+cargo make test-termux      # 單線程測試
+cargo make clippy-termux    # 嚴格靜態檢查
+cargo make run-termux list  # 運行命令行工具
+```
+
+即 Termux 上 `vendored-openssl` 不參與構建, 其餘平臺仍默認開啓. 注意 feature 只增不減, 故必須以 `--no-default-features` 搭配 `termux` 使用, 單獨 `--features termux` 不會關閉默認的 `vendored-openssl`.
+
 若僅驗證純 Rust 庫 `rime-plum` (不依賴 C++ `librime`), 可關閉默認特性運行:
 
 ```bash
