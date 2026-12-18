@@ -392,6 +392,11 @@ fn 命令列表() -> Vec<命令> {
             說明: "更新引擎庫",
             欄位: vec![
                 文字("目標版本", None, "留空使用最新版本"),
+                文字(
+                    "目標前端",
+                    Some("--frontend"),
+                    "留空更新 rime 自身; 可選 auto, squirrel, weasel 等",
+                ),
                 文字("倉庫域名", Some("--host"), "可選"),
                 文字("代理地址", Some("--proxy"), "可選"),
                 文字("存取令牌", Some("--token"), "只用於本次操作"),
@@ -953,9 +958,15 @@ impl 狀態 {
         } else {
             &self.本次場地欄位
         };
+        let 命令前端 = 參數
+            .iter()
+            .any(|欄位| 欄位.旗標 == Some("--frontend") && !欄位.值.trim().is_empty());
         for 欄位 in 本次場地 {
             if 欄位.名稱 == 臨時名錄欄位名 {
                 結果.extend(臨時名錄旗標(&欄位.值));
+                continue;
+            }
+            if 命令前端 && 欄位.旗標 == Some("--frontend") {
                 continue;
             }
             let 值 = 欄位.值.trim();
@@ -3309,6 +3320,47 @@ mod 測試 {
         assert_eq!(場地.下載場地, PathBuf::from("/override/pkg"));
         assert_eq!(場地.前端.as_deref(), Some("auto"));
         assert_eq!(場地.工作區, PathBuf::from("/profile/ws"));
+    }
+
+    #[test]
+    fn get_命令可指定前端並覆蓋本次場地前端() {
+        use structopt::StructOpt;
+
+        let mut 狀態 = 測試狀態();
+        let 本次索引 = 狀態
+            .命令
+            .iter()
+            .position(|命令| 命令.名稱 == 本次場地命令名)
+            .unwrap();
+        狀態.切換命令(本次索引);
+        for 欄位 in &mut 狀態.參數 {
+            if 欄位.名稱 == "目標前端" {
+                欄位.值 = "auto".into();
+            }
+        }
+        let get索引 = 狀態
+            .命令
+            .iter()
+            .position(|命令| 命令.名稱 == "get")
+            .unwrap();
+        狀態.切換命令(get索引);
+        for 欄位 in &mut 狀態.參數 {
+            if 欄位.名稱 == "目標前端" {
+                欄位.值 = "weasel".into();
+            }
+        }
+
+        let 參數 = 狀態.全部參數();
+        assert_eq!(
+            參數.iter().filter(|詞| 詞.as_str() == "--frontend").count(),
+            1
+        );
+        assert!(參數.windows(2).any(|詞| 詞 == ["--frontend", "weasel"]));
+        let 解析 =
+            crate::命令行參數::from_iter_safe(std::iter::once("rime".to_string()).chain(參數))
+                .unwrap();
+        assert!(matches!(解析.命令, crate::子命令::Get { .. }));
+        assert_eq!(解析.場地.前端.as_deref(), Some("weasel"));
     }
 
     #[test]

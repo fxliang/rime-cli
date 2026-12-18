@@ -439,12 +439,13 @@ fn 下載引擎壓縮包(
         下載鏈接 = 下載鏈接.replace("github.com", 域名);
     }
 
-    let 顯示進度 = !靜默 && !crate::正在運行_tui();
+    let tui模式 = crate::正在運行_tui();
+    let 顯示進度 = !靜默;
     let mut 客戶端 = 構造請求客戶端(&下載鏈接, 代理, None)?;
     客戶端.fail_on_error(true).map_err(網絡錯誤)?;
     客戶端.progress(顯示進度).map_err(網絡錯誤)?;
 
-    let 進度條 = if !顯示進度 {
+    let 進度條 = if !顯示進度 || tui模式 {
         ProgressBar::hidden()
     } else {
         let bar = ProgressBar::new(0);
@@ -469,27 +470,51 @@ fn 下載引擎壓縮包(
     })?;
 
     let 開始時間 = Instant::now();
+    let mut 上次日誌時間 = 開始時間;
     let mut 寫入錯誤: Option<std::io::Error> = None;
     let 下載結果 = {
         let mut 傳輸 = 客戶端.transfer();
         if 顯示進度 {
             傳輸
                 .progress_function(|總字節, 已下載, _, _| {
-                    if 總字節 > 0.0 {
-                        進度條.set_length(總字節 as u64);
-                    }
-                    進度條.set_position(已下載 as u64);
                     let 歷時 = 開始時間.elapsed().as_secs_f64();
-                    if 歷時 > 0.0 {
+                    let 網速字符串 = if 歷時 > 0.0 {
                         let 網速 = 已下載 / 歷時;
-                        let 網速字符串 = if 網速 >= 1_048_576.0 {
+                        if 網速 >= 1_048_576.0 {
                             format!("{:.2} MB/s", 網速 / 1_048_576.0)
                         } else if 網速 >= 1_024.0 {
                             format!("{:.2} KB/s", 網速 / 1_024.0)
                         } else {
                             format!("{:.2} B/s", 網速)
-                        };
-                        進度條.set_message(format!("[{}] {}", 網速字符串, 文件名));
+                        }
+                    } else {
+                        "0.00 B/s".to_string()
+                    };
+                    if tui模式 {
+                        if 上次日誌時間.elapsed() >= std::time::Duration::from_millis(250) {
+                            let 進度 = if 總字節 > 0.0 {
+                                format!(
+                                    "{:.0}% ({:.0}/{:.0} bytes)",
+                                    (已下載 * 100.0 / 總字節).clamp(0.0, 100.0),
+                                    已下載,
+                                    總字節
+                                )
+                            } else {
+                                format!("{:.0} bytes", 已下載)
+                            };
+                            crate::輸出文字(&format!(
+                                "\r下載引擎庫 {文件名}: {進度}, {網速字符串}"
+                            ));
+                            上次日誌時間 = Instant::now();
+                        }
+                    } else {
+                        if 總字節 > 0.0 {
+                            進度條.set_length(總字節 as u64);
+                        }
+                        進度條.set_position(已下載 as u64);
+                        if 歷時 > 0.0 {
+                            進度條.set_message(format!("[{}] {}", 網速字符串, 文件名));
+                        }
                     }
                     true
                 })
@@ -527,6 +552,9 @@ fn 下載引擎壓縮包(
     目標文件.flush()?;
     drop(目標文件);
     進度條.finish_and_clear();
+    if tui模式 && 顯示進度 {
+        crate::輸出文字(&format!("\r下載引擎庫 {文件名}: 下載完成\n"));
+    }
 
     if let Some(摘要) = 檢驗碼 {
         if !驗證文件哈希(&臨時下載路徑, 摘要)? {
