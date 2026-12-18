@@ -226,11 +226,13 @@ impl 下載進度回調 for Tui下載進度 {
 const 日誌歷史容量: usize = 5000;
 const 設定命令名: &str = "設定";
 const 本次場地命令名: &str = "本次場地";
+const 臨時名錄欄位名: &str = "臨時附加名錄";
 
 pub(crate) struct 啓動參數 {
     pub(crate) 場地: crate::場地參數,
     pub(crate) 靜默: bool,
     pub(crate) 詳細: u8,
+    pub(crate) 附加名錄: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,6 +321,46 @@ fn 命令列表() -> Vec<命令> {
             名稱: "build",
             說明: "構建輸入法固件",
             欄位: vec![],
+        },
+        命令 {
+            名稱: "catalog add",
+            說明: "向配方名錄收錄新配方包",
+            欄位: vec![
+                文字("配方名片或目錄", None, "如 lotem/rime-combo-jyutping; 必填"),
+                文字("名錄條目標識", Some("--id"), "留空由倉庫名推導"),
+                文字("中文顯示名稱", Some("--name"), "留空讀取方案中的名稱"),
+                {
+                    let mut 欄位 = 文字(
+                        "目標名錄",
+                        Some("--output"),
+                        "收錄後寫回的 catalog.toml 路徑",
+                    );
+                    欄位.值 = "catalog.toml".into();
+                    欄位
+                },
+                開關("跳過下載", "--no-download", "只使用本地配方緩存"),
+                開關("白跑預覽", "--dry-run", "只預覽新增條目, 不寫回文件"),
+                文字("倉庫域名", Some("--host"), "可留空使用默認主機"),
+                文字("代理地址", Some("--proxy"), "可選下載代理"),
+                文字("存取令牌", Some("--token"), "只用於本次操作"),
+            ],
+        },
+        命令 {
+            名稱: "catalog sync",
+            說明: "掃描並刷新配方名錄 provides",
+            欄位: vec![
+                {
+                    let mut 欄位 = 文字("目標名錄", None, "掃描後無損寫回的 catalog.toml 路徑");
+                    欄位.值 = "catalog.toml".into();
+                    欄位
+                },
+                開關("跳過下載", "--no-download", "只掃描本地配方緩存"),
+                開關("白跑預覽", "--dry-run", "只預覽更新結果, 不寫回文件"),
+                開關("僅檢查過時", "--check", "有變更時以非零退出碼結束"),
+                文字("倉庫域名", Some("--host"), "可留空使用默認主機"),
+                文字("代理地址", Some("--proxy"), "可選下載代理"),
+                文字("存取令牌", Some("--token"), "只用於本次操作"),
+            ],
         },
         命令 {
             名稱: "deploy",
@@ -418,6 +460,24 @@ fn 命令列表() -> Vec<命令> {
         },
     ];
     命令列表
+}
+
+/// 把「臨時附加名錄」欄位展開成重複的 `-c` 參數.
+fn 臨時名錄旗標(值: &str) -> Vec<String> {
+    值.split_whitespace()
+        .flat_map(|名錄| ["-c".to_string(), 名錄.to_string()])
+        .collect()
+}
+
+/// 把臨時名錄併入工作區配置, 與命令行 `-c` 行爲一致 (相對路徑按當前目錄展開).
+fn 疊加臨時名錄(配置: &mut 工作區配置, 值: &str) {
+    let 當前目錄 = std::env::current_dir().ok();
+    for 名錄 in 值.split_whitespace() {
+        配置.catalogs.push(crate::規範化命令行名錄引用(
+            名錄,
+            當前目錄.as_deref(),
+        ));
+    }
 }
 
 fn 建立設定欄位(
@@ -528,7 +588,7 @@ fn 建立設定欄位(
     ]
 }
 
-fn 建立本次場地欄位(場地: &crate::場地參數) -> Vec<欄位> {
+fn 建立本次場地欄位(場地: &crate::場地參數, 附加名錄: &[String]) -> Vec<欄位> {
     let 路徑欄位 =
         |名稱: &'static str, 旗標: &'static str, 說明: &'static str, 值: &Option<PathBuf>| {
             let mut 欄位 = 文字(名稱, Some(旗標), 說明);
@@ -587,6 +647,15 @@ fn 建立本次場地欄位(場地: &crate::場地參數) -> Vec<欄位> {
             "留空沿用環境變量或 profile 設定",
             &場地.前端,
         ),
+        {
+            let mut 欄位 = 多項(
+                臨時名錄欄位名,
+                None,
+                "本次運行臨時附加的配方名錄; 空格分隔, 支持本地 .toml/目錄或遠端倉庫",
+            );
+            欄位.值 = 附加名錄.join(" ");
+            欄位
+        },
     ]
 }
 
@@ -649,7 +718,7 @@ impl 狀態 {
         let 參數 = 命令[0].欄位.clone();
         let 本次詳細 = 啓動.詳細.min(2);
         let 設定欄位 = 建立設定欄位(&配置, &終端配置, &profile值, 啓動.靜默, 本次詳細);
-        let 本次場地欄位 = 建立本次場地欄位(&啓動.場地);
+        let 本次場地欄位 = 建立本次場地欄位(&啓動.場地, &啓動.附加名錄);
         Ok(Self {
             命令,
             命令游標: 0,
@@ -885,6 +954,10 @@ impl 狀態 {
             &self.本次場地欄位
         };
         for 欄位 in 本次場地 {
+            if 欄位.名稱 == 臨時名錄欄位名 {
+                結果.extend(臨時名錄旗標(&欄位.值));
+                continue;
+            }
             let 值 = 欄位.值.trim();
             if !值.is_empty() {
                 if let Some(旗標) = 欄位.旗標.filter(|旗標| !旗標.is_empty()) {
@@ -893,7 +966,12 @@ impl 狀態 {
                 }
             }
         }
-        結果.push(self.命令[self.命令游標].名稱.into());
+        結果.extend(
+            self.命令[self.命令游標]
+                .名稱
+                .split_whitespace()
+                .map(str::to_string),
+        );
         結果.extend(self.命令參數自(參數, 配方覆蓋));
         結果
     }
@@ -947,6 +1025,19 @@ impl 狀態 {
         }
     }
 
+    fn 本次場地文字(&self, 名稱: &str) -> String {
+        let 欄位列表 = if self.當前是本次場地() {
+            &self.參數
+        } else {
+            &self.本次場地欄位
+        };
+        欄位列表
+            .iter()
+            .find(|欄位| 欄位.名稱 == 名稱)
+            .map(|欄位| 欄位.值.trim().to_string())
+            .unwrap_or_default()
+    }
+
     fn 解析有效環境(&self) -> anyhow::Result<(工作區配置, 工作場地)> {
         let 參數 = self.本次場地參數();
         let 顯式標記 = 參數.顯式標記();
@@ -969,6 +1060,8 @@ impl 狀態 {
         } else {
             settings::載入(&基礎.工作區)?.0
         };
+        let mut 配置 = 配置;
+        疊加臨時名錄(&mut 配置, &self.本次場地文字(臨時名錄欄位名));
         let profile = if self.profile值.trim().is_empty() {
             None
         } else {
@@ -1039,6 +1132,15 @@ impl 狀態 {
                         .is_none_or(|欄位| 欄位.值.trim().is_empty())
                 })
                 .collect(),
+            "catalog add" => ["配方名片或目錄"]
+                .into_iter()
+                .filter(|名稱| {
+                    self.參數
+                        .iter()
+                        .find(|欄位| 欄位.名稱 == *名稱)
+                        .is_none_or(|欄位| 欄位.值.trim().is_empty())
+                })
+                .collect(),
             _ => Vec::new(),
         };
         if 缺項.is_empty() {
@@ -1075,7 +1177,7 @@ fn 值文本(欄位: &欄位) -> String {
 fn 命令名稱欄(名稱: &str) -> String {
     format!(
         " {名稱}{}",
-        " ".repeat(9usize.saturating_sub(measure_text_width(名稱)))
+        " ".repeat(12usize.saturating_sub(measure_text_width(名稱)))
     )
 }
 
@@ -2290,7 +2392,7 @@ mod 測試 {
         let 配置 = 工作區配置::default();
         let 終端配置 = 終端配置::default();
         let 設定欄位 = 建立設定欄位(&配置, &終端配置, "", false, 0);
-        let 本次場地欄位 = 建立本次場地欄位(&crate::場地參數::default());
+        let 本次場地欄位 = 建立本次場地欄位(&crate::場地參數::default(), &[]);
         狀態 {
             命令,
             命令游標: 0,
@@ -2709,7 +2811,7 @@ mod 測試 {
                 proxy: Some("http://127.0.0.1:7890".into()),
             },
         );
-        for 命令名 in ["download", "get", "install"] {
+        for 命令名 in ["download", "get", "install", "catalog add", "catalog sync"] {
             let 索引 = 狀態
                 .命令
                 .iter()
@@ -2718,6 +2820,9 @@ mod 測試 {
             狀態.切換命令(索引);
             for 覆蓋 in [false, true] {
                 for 欄位 in &mut 狀態.參數 {
+                    if 欄位.名稱 == "配方名片或目錄" {
+                        欄位.值 = "lotem/rime-combo-jyutping".into();
+                    }
                     if 覆蓋 {
                         match 欄位.旗標 {
                             Some("--host") => 欄位.值 = "command.example.com".into(),
@@ -2735,6 +2840,12 @@ mod 測試 {
                     crate::子命令::Download { 下載選項, .. }
                     | crate::子命令::Get { 下載選項, .. }
                     | crate::子命令::Install { 下載選項, .. } => 下載選項,
+                    crate::子命令::Catalog {
+                        子命令: crate::名錄子命令::Add { 下載選項, .. },
+                    }
+                    | crate::子命令::Catalog {
+                        子命令: crate::名錄子命令::Sync { 下載選項, .. },
+                    } => 下載選項,
                     _ => unreachable!(),
                 };
                 assert_eq!(
@@ -2765,6 +2876,128 @@ mod 測試 {
             )
             .is_ok());
         }
+    }
+
+    #[test]
+    fn 名錄同步命令拆成子命令詞並生成參數() {
+        use structopt::StructOpt;
+
+        let mut 狀態 = 測試狀態();
+        let 索引 = 狀態
+            .命令
+            .iter()
+            .position(|命令| 命令.名稱 == "catalog sync")
+            .unwrap();
+        狀態.切換命令(索引);
+        for 欄位 in &mut 狀態.參數 {
+            if 欄位.旗標 == Some("--dry-run") {
+                欄位.值 = "true".into();
+            }
+        }
+        let 參數 = 狀態.全部參數();
+        assert!(參數.windows(2).any(|詞| 詞 == ["catalog", "sync"]));
+        let 解析 =
+            crate::命令行參數::from_iter_safe(std::iter::once("rime".to_string()).chain(參數))
+                .unwrap();
+        match 解析.命令 {
+            crate::子命令::Catalog {
+                子命令: crate::名錄子命令::Sync { path, 白跑, .. },
+            } => {
+                assert_eq!(path, PathBuf::from("catalog.toml"));
+                assert!(白跑);
+            }
+            _ => panic!("預期 catalog sync"),
+        }
+    }
+
+    #[test]
+    fn 名錄收錄必填校驗與輸出參數() {
+        use structopt::StructOpt;
+
+        let mut 狀態 = 測試狀態();
+        let 索引 = 狀態
+            .命令
+            .iter()
+            .position(|命令| 命令.名稱 == "catalog add")
+            .unwrap();
+        狀態.切換命令(索引);
+        assert!(狀態
+            .校驗必填參數()
+            .is_some_and(|訊息| 訊息.contains("配方名片或目錄")));
+        for 欄位 in &mut 狀態.參數 {
+            match 欄位.名稱 {
+                "配方名片或目錄" => 欄位.值 = "lotem/rime-combo-jyutping".into(),
+                "名錄條目標識" => 欄位.值 = "combo".into(),
+                _ => {}
+            }
+        }
+        assert!(狀態.校驗必填參數().is_none());
+        let 參數 = 狀態.全部參數();
+        assert!(參數.windows(2).any(|詞| 詞 == ["--output", "catalog.toml"]));
+        let 解析 =
+            crate::命令行參數::from_iter_safe(std::iter::once("rime".to_string()).chain(參數))
+                .unwrap();
+        match 解析.命令 {
+            crate::子命令::Catalog {
+                子命令:
+                    crate::名錄子命令::Add {
+                        source, id, output, ..
+                    },
+            } => {
+                assert_eq!(source, "lotem/rime-combo-jyutping");
+                assert_eq!(id.as_deref(), Some("combo"));
+                assert_eq!(output, PathBuf::from("catalog.toml"));
+            }
+            _ => panic!("預期 catalog add"),
+        }
+    }
+
+    #[test]
+    fn 臨時名錄以重複_c_傳遞並併入選單配置() {
+        use structopt::StructOpt;
+
+        let mut 狀態 = 測試狀態();
+        let 本次索引 = 狀態
+            .命令
+            .iter()
+            .position(|命令| 命令.名稱 == 本次場地命令名)
+            .unwrap();
+        狀態.切換命令(本次索引);
+        if let Some(欄位) = 狀態
+            .參數
+            .iter_mut()
+            .find(|欄位| 欄位.名稱 == 臨時名錄欄位名)
+        {
+            欄位.值 = "extra.toml rime/rime-prelude".into();
+        }
+        狀態.切換命令(0);
+        let 參數 = 狀態.全部參數();
+        assert!(參數.windows(2).any(|詞| 詞 == ["-c", "extra.toml"]));
+        assert!(參數.windows(2).any(|詞| 詞 == ["-c", "rime/rime-prelude"]));
+        let 解析 =
+            crate::命令行參數::from_iter_safe(std::iter::once("rime".to_string()).chain(參數))
+                .unwrap();
+        assert_eq!(解析.附加名錄, ["extra.toml", "rime/rime-prelude"]);
+
+        let (配置, _) = 狀態.解析有效環境().unwrap();
+        assert!(配置
+            .catalogs
+            .iter()
+            .any(|名錄| 名錄.ends_with("extra.toml")));
+        assert!(配置.catalogs.iter().any(|名錄| 名錄 == "rime/rime-prelude"));
+    }
+
+    #[test]
+    fn 啓動附加名錄填入本次場地欄位() {
+        let 欄位 = 建立本次場地欄位(
+            &crate::場地參數::default(),
+            &["a.toml".into(), "rime/rime-prelude".into()],
+        );
+        let 臨時 = 欄位
+            .iter()
+            .find(|欄位| 欄位.名稱 == 臨時名錄欄位名)
+            .unwrap();
+        assert_eq!(臨時.值, "a.toml rime/rime-prelude");
     }
 
     #[test]
@@ -3025,6 +3258,17 @@ mod 測試 {
             assert_eq!(解析.場地.工作區, Some(PathBuf::from("/tmp/ws1")));
             assert!(解析.靜默);
         }
+
+        let 解析 = crate::命令行參數::from_iter_safe([
+            "rime",
+            "-c",
+            "extra.toml",
+            "-c",
+            "rime/plum:community.toml",
+            "tui",
+        ])
+        .unwrap();
+        assert_eq!(解析.附加名錄, ["extra.toml", "rime/plum:community.toml"]);
     }
 
     #[test]

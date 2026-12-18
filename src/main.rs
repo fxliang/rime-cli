@@ -458,7 +458,10 @@ fn 輸出環境信息(場地: &工作場地, vars: &[String]) -> anyhow::Result<
     Ok(())
 }
 
-fn 規範化命令行名錄引用(原始: &str, 當前目錄: Option<&std::path::Path>) -> String {
+pub(crate) fn 規範化命令行名錄引用(
+    原始: &str,
+    當前目錄: Option<&std::path::Path>,
+) -> String {
     let 文本 = 原始.trim();
     let Some(目錄) = 當前目錄 else {
         return 文本.to_string();
@@ -968,6 +971,28 @@ pub(crate) fn 執行命令(
     Ok(())
 }
 
+fn main() -> anyhow::Result<()> {
+    let 參數 = 命令行參數::from_args();
+    #[cfg(windows)]
+    if let 子命令::ReplaceEngine { source, target } = &參數.命令 {
+        get_rime::替換引擎庫文件(source, target)?;
+        return Ok(());
+    }
+    if matches!(&參數.命令, 子命令::Tui) {
+        #[cfg(feature = "tui")]
+        return tui::run(tui::啓動參數 {
+            場地: 參數.場地,
+            靜默: 參數.靜默,
+            詳細: 參數.詳細,
+            附加名錄: 參數.附加名錄,
+        });
+        #[cfg(not(feature = "tui"))]
+        anyhow::bail!("此版本未編譯 TUI; 請以 `cargo build --features tui` 重新構建");
+    }
+    初始化日誌(參數.靜默, 參數.詳細);
+    執行命令(參數, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,25 +1055,4 @@ mod tests {
             其他 => panic!("預期 catalog add, 實際: {:?}", 其他),
         }
     }
-}
-
-fn main() -> anyhow::Result<()> {
-    let 參數 = 命令行參數::from_args();
-    #[cfg(windows)]
-    if let 子命令::ReplaceEngine { source, target } = &參數.命令 {
-        get_rime::替換引擎庫文件(source, target)?;
-        return Ok(());
-    }
-    if matches!(&參數.命令, 子命令::Tui) {
-        #[cfg(feature = "tui")]
-        return tui::run(tui::啓動參數 {
-            場地: 參數.場地,
-            靜默: 參數.靜默,
-            詳細: 參數.詳細,
-        });
-        #[cfg(not(feature = "tui"))]
-        anyhow::bail!("此版本未編譯 TUI; 請以 `cargo build --features tui` 重新構建");
-    }
-    初始化日誌(參數.靜默, 參數.詳細);
-    執行命令(參數, None)
 }
