@@ -439,11 +439,12 @@ fn 下載引擎壓縮包(
         下載鏈接 = 下載鏈接.replace("github.com", 域名);
     }
 
+    let 顯示進度 = !靜默 && !crate::正在運行_tui();
     let mut 客戶端 = 構造請求客戶端(&下載鏈接, 代理, None)?;
     客戶端.fail_on_error(true).map_err(網絡錯誤)?;
-    客戶端.progress(!靜默).map_err(網絡錯誤)?;
+    客戶端.progress(顯示進度).map_err(網絡錯誤)?;
 
-    let 進度條 = if 靜默 {
+    let 進度條 = if !顯示進度 {
         ProgressBar::hidden()
     } else {
         let bar = ProgressBar::new(0);
@@ -471,7 +472,7 @@ fn 下載引擎壓縮包(
     let mut 寫入錯誤: Option<std::io::Error> = None;
     let 下載結果 = {
         let mut 傳輸 = 客戶端.transfer();
-        if !靜默 {
+        if 顯示進度 {
             傳輸
                 .progress_function(|總字節, 已下載, _, _| {
                     if 總字節 > 0.0 {

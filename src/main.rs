@@ -1,4 +1,6 @@
 mod get_rime;
+#[cfg(feature = "tui")]
+mod tui;
 mod ui;
 
 use std::io::IsTerminal;
@@ -15,8 +17,8 @@ use rime_plum::{
 };
 use ui::{交互選擇配方, 格式化名錄列表, 終端下載進度條, 終端依賴確認器};
 
-#[derive(Debug, StructOpt)]
-struct 場地參數 {
+#[derive(Clone, Debug, Default, StructOpt)]
+pub(crate) struct 場地參數 {
     /// 工作區根目錄 (默認 ~/.rime; 下設 pkg, src, stage, target 四個場地)
     #[structopt(
         long = "workspace",
@@ -24,7 +26,7 @@ struct 場地參數 {
         value_name = "DIR",
         global = true
     )]
-    工作區: Option<PathBuf>,
+    pub(crate) 工作區: Option<PathBuf>,
     /// 選用工作區配置 (<RIME_WORKSPACE>/config.toml) 中的場地配置檔 (`[profile.<NAME>]`)
     #[structopt(
         long = "profile",
@@ -32,7 +34,7 @@ struct 場地參數 {
         value_name = "NAME",
         global = true
     )]
-    配置檔: Option<String>,
+    pub(crate) 配置檔: Option<String>,
     /// 配方包下載緩存目錄 (默認 <RIME_WORKSPACE>/pkg)
     #[structopt(
         long = "download-dir",
@@ -40,7 +42,7 @@ struct 場地參數 {
         value_name = "DIR",
         global = true
     )]
-    下載場地: Option<PathBuf>,
+    pub(crate) 下載場地: Option<PathBuf>,
     /// 編譯期源文件目錄 (默認 <RIME_WORKSPACE>/src)
     #[structopt(
         long = "source-dir",
@@ -48,7 +50,7 @@ struct 場地參數 {
         value_name = "DIR",
         global = true
     )]
-    源碼場地: Option<PathBuf>,
+    pub(crate) 源碼場地: Option<PathBuf>,
     /// 運行時產物整備目錄 (默認 <RIME_WORKSPACE>/stage)
     #[structopt(
         long = "staging-dir",
@@ -56,7 +58,7 @@ struct 場地參數 {
         value_name = "DIR",
         global = true
     )]
-    整備場地: Option<PathBuf>,
+    pub(crate) 整備場地: Option<PathBuf>,
     /// 部署目標目錄 (優先級高於 --frontend; 默認 <RIME_WORKSPACE>/target)
     #[structopt(
         long = "target-dir",
@@ -64,7 +66,7 @@ struct 場地參數 {
         value_name = "DIR",
         global = true
     )]
-    目標場地: Option<PathBuf>,
+    pub(crate) 目標場地: Option<PathBuf>,
     /// 目標輸入法前端 (可選: auto, squirrel, weasel, ibus-rime, fcitx-rime, fcitx5-rime, emacs-rime)
     #[structopt(
         long = "frontend",
@@ -72,7 +74,7 @@ struct 場地參數 {
         value_name = "NAME",
         global = true
     )]
-    前端: Option<String>,
+    pub(crate) 前端: Option<String>,
     /// 後備共享數據目錄 (對應 RimeTraits.shared_data_dir; 默認隨 --frontend 探測或等同 SOURCE_DIR)
     #[structopt(
         long = "shared-data-dir",
@@ -80,11 +82,11 @@ struct 場地參數 {
         value_name = "DIR",
         global = true
     )]
-    共享場地: Option<PathBuf>,
+    pub(crate) 共享場地: Option<PathBuf>,
 }
 
 impl 場地參數 {
-    fn 顯式標記(&self) -> 顯式場地標記 {
+    pub(crate) fn 顯式標記(&self) -> 顯式場地標記 {
         顯式場地標記 {
             工作區: self
                 .工作區
@@ -165,14 +167,18 @@ struct 下載選項 {
 }
 
 impl 下載選項 {
-    fn 轉爲下載參數(&self, 靜默: bool) -> 下載參數 {
+    fn 轉爲下載參數(
+        &self,
+        靜默: bool,
+        進度回調: Option<Arc<dyn rime_plum::下載進度回調>>,
+    ) -> 下載參數 {
         let mut 參數 = 下載參數 {
             host: self.host.clone(),
             proxy: self.proxy.clone(),
             token: self.token.clone(),
-            進度回調: None,
+            進度回調,
         };
-        if !靜默 {
+        if !靜默 && 參數.進度回調.is_none() {
             參數 = 參數.附帶進度回調(Arc::new(終端下載進度條::new()));
         }
         參數
@@ -248,6 +254,8 @@ enum 名錄子命令 {
 
 #[derive(Debug, StructOpt)]
 enum 子命令 {
+    /// 打開交互式終端界面
+    Tui,
     /// 加入輸入方案列表
     Add {
         /// 要向列表中追加的輸入方案
@@ -381,6 +389,23 @@ fn 初始化日誌(靜默: bool, 詳細: u8) {
     builder.init();
 }
 
+fn 輸出文字(文字: &str) {
+    #[cfg(feature = "tui")]
+    if tui::輸出至日誌(文字) {
+        return;
+    }
+    print!("{文字}");
+}
+
+pub(crate) fn 正在運行_tui() -> bool {
+    #[cfg(feature = "tui")]
+    {
+        tui::正在收集日誌()
+    }
+    #[cfg(not(feature = "tui"))]
+    false
+}
+
 fn 輸出環境信息(場地: &工作場地, vars: &[String]) -> anyhow::Result<()> {
     let (目標場地, 命中前端) = 場地.解析部署目標()?;
     let 前端名稱 = 命中前端.map(|t| t.規範名稱()).unwrap_or("");
@@ -412,7 +437,7 @@ fn 輸出環境信息(場地: &工作場地, vars: &[String]) -> anyhow::Result<
 
     if vars.is_empty() {
         for (紐, 值) in &全部條目 {
-            println!("{紐}={值}");
+            輸出文字(&format!("{紐}={值}\n"));
         }
         return Ok(());
     }
@@ -422,7 +447,7 @@ fn 輸出環境信息(場地: &工作場地, vars: &[String]) -> anyhow::Result<
             .iter()
             .find(|(紐, _)| 紐.eq_ignore_ascii_case(請求變量))
         {
-            println!("{值}");
+            輸出文字(&format!("{值}\n"));
         } else {
             anyhow::bail!(
                 "未知的環境變量名: {} (可選: RIME_WORKSPACE, DOWNLOAD_DIR, SHARED_DATA_DIR, SOURCE_DIR, STAGING_DIR, TARGET_DIR, RIME_FRONTEND, DETECTED_FRONTENDS)",
@@ -476,19 +501,13 @@ fn 規範化命令行名錄引用(原始: &str, 當前目錄: Option<&std::path:
     }
 }
 
-fn main() -> anyhow::Result<()> {
-    let 參數 = 命令行參數::from_args();
-    #[cfg(windows)]
-    {
-        if let 子命令::ReplaceEngine { source, target } = &參數.命令 {
-            get_rime::替換引擎庫文件(source, target)?;
-            return Ok(());
-        }
-    }
+pub(crate) fn 執行命令(
+    參數: 命令行參數,
+    進度回調: Option<Arc<dyn rime_plum::下載進度回調>>,
+) -> anyhow::Result<()> {
     if 參數.靜默 && 參數.詳細 > 0 {
         anyhow::bail!("--quiet 與 --verbose 不能同時使用");
     }
-    初始化日誌(參數.靜默, 參數.詳細);
     log::debug!("參數: {:?}", 參數);
     let 顯式標記 = 參數.場地.顯式標記();
     let 基礎場地 = 工作場地::from(&參數.場地);
@@ -516,6 +535,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     match 參數.命令 {
+        子命令::Tui => unreachable!("TUI 命令已在日誌初始化前處理"),
         子命令::Add { schemata } => {
             let (場地, _) = 場地.套用前端場地(源碼已顯式, 整備已顯式)?;
             設置引擎共享與構建參數(場地.有效共享場地(), &場地.源碼場地, &場地.整備場地)?;
@@ -538,7 +558,7 @@ fn main() -> anyhow::Result<()> {
                     不下載,
                     白跑,
                     僅檢查,
-                    下載參數: 下載選項.轉爲下載參數(參數.靜默),
+                    下載參數: 下載選項.轉爲下載參數(參數.靜默, 進度回調.clone()),
                 };
                 let 結果 = 同步配方名錄(&path, &場地.下載場地, &選項)?;
                 if !結果.跳過條目.is_empty() {
@@ -569,7 +589,7 @@ fn main() -> anyhow::Result<()> {
                             結果.已變更條目.len(),
                             結果.已變更條目.join(", ")
                         );
-                        print!("{}", 結果.更新後原文);
+                        輸出文字(&結果.更新後原文);
                     } else {
                         log::info!(
                             "白跑預覽: 配方名錄 {} 無需變更 (共掃描 {} 條)",
@@ -605,7 +625,7 @@ fn main() -> anyhow::Result<()> {
                     不下載,
                     白跑,
                     僅檢查: false,
-                    下載參數: 下載選項.轉爲下載參數(參數.靜默),
+                    下載參數: 下載選項.轉爲下載參數(參數.靜默, 進度回調.clone()),
                 };
                 let 結果 = 向名錄收錄配方(
                     &output,
@@ -627,7 +647,7 @@ fn main() -> anyhow::Result<()> {
                         },
                         結果.提供資產.len()
                     );
-                    print!("{}", 結果.更新後原文);
+                    輸出文字(&結果.更新後原文);
                 } else {
                     log::info!(
                         "已收錄配方 [{}] 至 {} (來源: {}, 依賴: {}, 資產: {} 項)",
@@ -676,13 +696,13 @@ fn main() -> anyhow::Result<()> {
             let mut 選項 = 處方執行選項 {
                 不下載: false,
                 白跑: false,
-                下載參數: 下載選項.轉爲下載參數(參數.靜默),
+                下載參數: 下載選項.轉爲下載參數(參數.靜默, 進度回調.clone()),
                 本地配方目錄: 當前目錄.clone(),
                 依賴確認回調: None,
                 忽略未決依賴,
                 強制覆寫: false,
             };
-            if !參數.靜默 && std::io::stdin().is_terminal() {
+            if !參數.靜默 && !正在運行_tui() && std::io::stdin().is_terminal() {
                 選項 = 選項.附帶依賴確認回調(Arc::new(終端依賴確認器));
             }
             let 名錄 =
@@ -721,7 +741,7 @@ fn main() -> anyhow::Result<()> {
             輸出環境信息(&場地, &vars)?;
         }
         子命令::Get { tag, 下載選項 } => {
-            let 下載參數 = 下載選項.轉爲下載參數(參數.靜默);
+            let 下載參數 = 下載選項.轉爲下載參數(參數.靜默, 進度回調.clone());
             let 目標版本 = tag.unwrap_or_default();
             // 僅響應顯式傳入的 --frontend / RIME_FRONTEND, 不從 config.toml 配置檔繼承,
             // 避免配置了 [profile.default] frontend = "auto" 後無法通過 `rime get` 更新自身目錄的引擎庫.
@@ -762,13 +782,13 @@ fn main() -> anyhow::Result<()> {
             let mut 選項 = 處方執行選項 {
                 不下載,
                 白跑,
-                下載參數: 下載選項.轉爲下載參數(參數.靜默),
+                下載參數: 下載選項.轉爲下載參數(參數.靜默, 進度回調),
                 本地配方目錄: 當前目錄,
                 依賴確認回調: None,
                 忽略未決依賴,
                 強制覆寫,
             };
-            if !參數.靜默 && !白跑 && std::io::stdin().is_terminal() {
+            if !參數.靜默 && !白跑 && !正在運行_tui() && std::io::stdin().is_terminal() {
                 選項 = 選項.附帶依賴確認回調(Arc::new(終端依賴確認器));
             }
             let 名錄 =
@@ -787,19 +807,19 @@ fn main() -> anyhow::Result<()> {
             let 結果 = 按名錄執行配方計劃(&步驟列表, &名錄, &場地, &選項)?;
             if 白跑 {
                 for (序號, 動作) in 結果.計劃.iter().enumerate() {
-                    println!("{:>2}. {}", 序號 + 1, 動作);
+                    輸出文字(&format!("{:>2}. {}\n", 序號 + 1, 動作));
                 }
                 let (目標, _) = 場地.解析部署目標()?;
                 let 就地模式 = 命中前端.is_some() && 場地.是就地部署(&目標);
                 if 構建 || (部署 && !就地模式) {
-                    println!("    -> build");
+                    輸出文字("    -> build\n");
                 }
                 if 部署 {
                     if let (true, Some(前端)) = (就地模式, 命中前端) {
-                        println!("    -> deploy ({前端} 重新部署)");
+                        輸出文字(&format!("    -> deploy ({前端} 重新部署)\n"));
                     } else {
-                        println!("    -> test");
-                        println!("    -> deploy {}", 目標.display());
+                        輸出文字("    -> test\n");
+                        輸出文字(&format!("    -> deploy {}\n", 目標.display()));
                     }
                 }
                 return Ok(());
@@ -863,7 +883,7 @@ fn main() -> anyhow::Result<()> {
                 載入工作區名錄(&工作區配置, Some(&場地.工作區), &場地.下載場地, &選項)?;
             let 候選 = 整理名錄條目(&名錄, &keywords)?;
             let 按分類分組 = keywords.iter().all(|s| s.trim().is_empty());
-            print!("{}", 格式化名錄列表(&候選, 詳情, 按分類分組));
+            輸出文字(&格式化名錄列表(&候選, 詳情, 按分類分組));
         }
         子命令::New { name } => {
             let 當前目錄 = std::env::current_dir()?;
@@ -876,7 +896,8 @@ fn main() -> anyhow::Result<()> {
             let 名錄 =
                 載入工作區名錄(&工作區配置, Some(&場地.工作區), &場地.下載場地, &載入選項)?;
             let 確認器 = 終端依賴確認器;
-            let 確認回調 = if !參數.靜默 && std::io::stdin().is_terminal() {
+            let 確認回調 = if !參數.靜默 && !正在運行_tui() && std::io::stdin().is_terminal()
+            {
                 Some(&確認器 as &dyn rime_plum::依賴確認回調)
             } else {
                 None
@@ -1009,4 +1030,25 @@ mod tests {
             其他 => panic!("預期 catalog add, 實際: {:?}", 其他),
         }
     }
+}
+
+fn main() -> anyhow::Result<()> {
+    let 參數 = 命令行參數::from_args();
+    #[cfg(windows)]
+    if let 子命令::ReplaceEngine { source, target } = &參數.命令 {
+        get_rime::替換引擎庫文件(source, target)?;
+        return Ok(());
+    }
+    if matches!(&參數.命令, 子命令::Tui) {
+        #[cfg(feature = "tui")]
+        return tui::run(tui::啓動參數 {
+            場地: 參數.場地,
+            靜默: 參數.靜默,
+            詳細: 參數.詳細,
+        });
+        #[cfg(not(feature = "tui"))]
+        anyhow::bail!("此版本未編譯 TUI; 請以 `cargo build --features tui` 重新構建");
+    }
+    初始化日誌(參數.靜默, 參數.詳細);
+    執行命令(參數, None)
 }
